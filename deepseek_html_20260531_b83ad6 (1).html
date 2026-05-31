@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>📚 Syllabus Studio | Custom Study Tracker</title>
+    <!-- Tailwind CSS + Google Fonts + Font Awesome -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;14..32,400;14..32,500;14..32,600;14..32,700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <style>
+        * { font-family: 'Inter', sans-serif; }
+        body { background: linear-gradient(135deg, #f5f7fa 0%, #e9edf2 100%); min-height: 100vh; }
+        .progress-transition { transition: width 0.3s ease-in-out; }
+        .card-hover { transition: all 0.2s ease; }
+        .card-hover:hover { transform: translateY(-2px); box-shadow: 0 20px 25px -12px rgba(0,0,0,0.1); }
+        .checkbox-custom:checked { background-color: #10b981; border-color: #10b981; }
+        .dark-mode { background: #0f172a; color: #e2e8f0; }
+        .dark-mode .bg-white { background: #1e293b; color: #cbd5e1; }
+        .dark-mode .bg-gray-50 { background: #0f172a; }
+        .dark-mode .border-gray-200 { border-color: #334155; }
+        .dark-mode .text-gray-700 { color: #cbd5e1; }
+        .dark-mode .text-gray-600 { color: #94a3b8; }
+        .dark-mode .shadow-lg { box-shadow: 0 10px 15px -3px rgba(0,0,0,0.3); }
+        .dark-mode input, .dark-mode textarea { background: #334155; color: #f1f5f9; border-color: #475569; }
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #e2e8f0; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 10px; }
+    </style>
+</head>
+<body class="transition-all duration-300" id="app-body">
+
+<div id="root" class="max-w-6xl mx-auto px-4 py-6 md:py-10"></div>
+
+<script>
+    // ---------- UTILITIES ----------
+    const STORAGE_KEY = "syllabus_tracker_app";
+    let currentSyllabus = null;      // { topic, durationWeeks, difficulty, weeks: [{ weekNumber, topics: [{ name, completed }] }] }
+    let darkMode = localStorage.getItem("darkMode") === "true";
+
+    // Helper: empty syllabus template
+    function getEmptySyllabus() {
+        return {
+            topic: "",
+            durationWeeks: 4,
+            difficulty: "Beginner",
+            weeks: [],
+            createdAt: Date.now()
+        };
+    }
+
+    // Generate smart dummy syllabus based on topic & weeks & difficulty
+    function generateIntelligentSyllabus(topic, weeks, difficulty) {
+        const baseTopics = {
+            "machine learning": ["Linear Algebra Review", "Python for ML", "Pandas & NumPy", "Supervised Learning", "Regression Models", "Classification", "Unsupervised Learning", "Neural Networks Intro", "Model Evaluation", "Final Project"],
+            "web development": ["HTML5 Semantics", "CSS Flexbox/Grid", "Responsive Design", "JavaScript ES6+", "DOM Manipulation", "Async JS (Fetch API)", "React Basics", "State Management", "Backend Intro (Node.js)", "Deployment"],
+            "spanish": ["Alphabet & Pronunciation", "Common Greetings", "Nouns & Articles", "Present Tense Verbs", "Basic Vocabulary (Family)", "Asking Questions", "Ser vs Estar", "Daily Routines", "Past Tense Intro", "Conversation Practice"],
+            "data science": ["Statistics Fundamentals", "Data Wrangling", "Data Visualization", "SQL for DS", "Machine Learning Basics", "Feature Engineering", "Model Tuning", "Big Data Intro", "Real-world Case Study", "Portfolio Project"]
+        };
+        
+        let defaultTopics = ["Fundamentals", "Core Concepts", "Practical Application", "Advanced Techniques", "Review & Project", "Assessment", "Case Studies", "Expert Insights", "Final Exam Preparation", "Capstone"];
+        
+        let topicLower = topic.toLowerCase();
+        let matchedTopics = null;
+        for (let key in baseTopics) {
+            if (topicLower.includes(key)) {
+                matchedTopics = baseTopics[key];
+                break;
+            }
+        }
+        if (!matchedTopics) matchedTopics = defaultTopics;
+        
+        const weeksArray = [];
+        const topicsPerWeek = Math.max(2, Math.min(5, Math.ceil(matchedTopics.length / weeks)));
+        
+        for (let w = 1; w <= weeks; w++) {
+            const startIdx = (w-1) * topicsPerWeek;
+            let weekTopics = matchedTopics.slice(startIdx, startIdx + topicsPerWeek);
+            if (weekTopics.length === 0) weekTopics = [`Week ${w} Topic ${w}`, `Review & Practice`, `Mini-Project`];
+            if (weekTopics.length < 2) weekTopics.push(`Skill Reinforcement`);
+            
+            // add difficulty flavor
+            if (difficulty === "Advanced") weekTopics = weekTopics.map(t => t + " (Deep Dive)");
+            else if (difficulty === "Beginner") weekTopics = weekTopics.map(t => t + " (Intro)");
+            
+            weeksArray.push({
+                weekNumber: w,
+                topics: weekTopics.slice(0, 5).map(topicName => ({ name: topicName, completed: false }))
+            });
+        }
+        return weeksArray;
+    }
+
+    // Generate full syllabus object
+    function generateSyllabus(topic, weeks, difficulty) {
+        if (!topic.trim()) throw new Error("Topic cannot be empty");
+        const weeksData = generateIntelligentSyllabus(topic, parseInt(weeks), difficulty);
+        return {
+            topic: topic.trim(),
+            durationWeeks: parseInt(weeks),
+            difficulty: difficulty,
+            weeks: weeksData,
+            createdAt: Date.now()
+        };
+    }
+
+    // Save to localStorage
+    function persistState() {
+        if (currentSyllabus) {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(currentSyllabus));
+        } else {
+            localStorage.removeItem(STORAGE_KEY);
+        }
+        localStorage.setItem("darkMode", darkMode);
+    }
+
+    // Load from localStorage
+    function loadState() {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+            try {
+                const parsed = JSON.parse(saved);
+                // ensure compatibility: each topic has completed flag
+                if (parsed.weeks && parsed.weeks.length) {
+                    parsed.weeks.forEach(week => {
+                        if (week.topics && week.topics.length) {
+                            week.topics.forEach(topic => {
+                                if (topic.completed === undefined) topic.completed = false;
+                            });
+                        }
+                    });
+                }
+                currentSyllabus = parsed;
+            } catch(e) { console.warn(e); currentSyllabus = null; }
+        } else {
+            currentSyllabus = null;
+        }
+        // Load dark mode
+        const savedDark = localStorage.getItem("darkMode");
+        if (savedDark !== null) darkMode = savedDark === "true";
+        applyDarkMode();
+    }
+
+    function applyDarkMode() {
+        if (darkMode) {
+            document.body.classList.add("dark-mode");
+        } else {
+            document.body.classList.remove("dark-mode");
+        }
+    }
+
+    function toggleDarkMode() {
+        darkMode = !darkMode;
+        applyDarkMode();
+        persistState();
+        renderApp(); // re-render UI
+    }
+
+    // Update progress for a specific topic
+    function toggleTopicCompletion(weekIndex, topicIndex, completed) {
+        if (!currentSyllabus) return;
+        currentSyllabus.weeks[weekIndex].topics[topicIndex].completed = completed;
+        persistState();
+        renderApp();
+    }
+
+    // Edit topic inline
+    function editTopic(weekIndex, topicIndex, newName) {
+        if (!currentSyllabus || !newName.trim()) return;
+        currentSyllabus.weeks[weekIndex].topics[topicIndex].name = newName.trim();
+        persistState();
+        renderApp();
+    }
+
+    // Add new topic to week
+    function addTopicToWeek(weekIndex) {
+        if (!currentSyllabus) return;
+        const newTopicName = `New Topic ${currentSyllabus.weeks[weekIndex].topics.length + 1}`;
+        currentSyllabus.weeks[weekIndex].topics.push({ name: newTopicName, completed: false });
+        persistState();
+        renderApp();
+    }
+
+    // Remove topic
+    function removeTopic(weekIndex, topicIndex) {
+        if (!currentSyllabus) return;
+        currentSyllabus.weeks[weekIndex].topics.splice(topicIndex, 1);
+        persistState();
+        renderApp();
+    }
+
+    // Add new week
+    function addWeek() {
+        if (!currentSyllabus) return;
+        const newWeekNum = currentSyllabus.weeks.length + 1;
+        currentSyllabus.weeks.push({
+            weekNumber: newWeekNum,
+            topics: [{ name: `New Topic 1`, completed: false }, { name: `Practice Exercises`, completed: false }]
+        });
+        persistState();
+        renderApp();
+    }
+
+    // Remove week
+    function removeWeek(weekIndex) {
+        if (!currentSyllabus || currentSyllabus.weeks.length <= 1) return;
+        currentSyllabus.weeks.splice(weekIndex, 1);
+        // renumber weeks
+        currentSyllabus.weeks.forEach((week, idx) => { week.weekNumber = idx + 1; });
+        persistState();
+        renderApp();
+    }
+
+    // Reset all progress (uncheck everything)
+    function resetProgress() {
+        if (!currentSyllabus) return;
+        currentSyllabus.weeks.forEach(week => {
+            week.topics.forEach(topic => { topic.completed = false; });
+        });
+        persistState();
+        renderApp();
+    }
+
+    // Calculate global and per-week progress
+    function getProgressStats() {
+        if (!currentSyllabus || !currentSyllabus.weeks.length) return { global: 0, totalTopics: 0, completedTopics: 0, weekStats: [] };
+        let totalTopics = 0;
+        let completedTopics = 0;
+        const weekStats = [];
+        for (let week of currentSyllabus.weeks) {
+            let weekTotal = week.topics.length;
+            let weekCompleted = week.topics.filter(t => t.completed).length;
+            totalTopics += weekTotal;
+            completedTopics += weekCompleted;
+            weekStats.push({ weekNumber: week.weekNumber, total: weekTotal, completed: weekCompleted, percent: weekTotal ? (weekCompleted/weekTotal)*100 : 0 });
+        }
+        const globalPercent = totalTopics ? (completedTopics/totalTopics)*100 : 0;
+        return { global: globalPercent, totalTopics, completedTopics, weekStats };
+    }
+
+    // estimated completion date
+    function getEstimateDate() {
+        if (!currentSyllabus) return "N/A";
+        const stats = getProgressStats();
+        if (stats.completedTopics === 0) return "Start checking topics to estimate";
+        const completionRatio = stats.completedTopics / stats.totalTopics;
+        const weeksCompletedRatio = completionRatio * currentSyllabus.durationWeeks;
+        const remainingWeeks = Math.max(0, currentSyllabus.durationWeeks - weeksCompletedRatio);
+        const estimatedDays = Math.ceil(remainingWeeks * 7);
+        if (estimatedDays <= 0) return "🎉 Completed!";
+        return `~ ${estimatedDays} days left (${remainingWeeks.toFixed(1)} weeks)`;
+    }
+
+    // ---------- RENDER UI (React-like but pure JS) ----------
+    function renderApp() {
+        const root = document.getElementById("root");
+        if (!root) return;
+        
+        // If no syllabus exists => show generator form
+        if (!currentSyllabus) {
+            root.innerHTML = `
+                <div class="min-h-screen flex items-center justify-center">
+                    <div class="bg-white rounded-2xl shadow-2xl p-6 md:p-10 max-w-md w-full border border-gray-100">
+                        <div class="text-center mb-6">
+                            <i class="fas fa-graduation-cap text-5xl text-emerald-600"></i>
+                            <h1 class="text-3xl font-bold mt-3 text-gray-800">Syllabus Studio</h1>
+                            <p class="text-gray-500 mt-1">Custom AI-powered study tracker</p>
+                        </div>
+                        <div class="flex justify-end mb-2">
+                            <button id="darkToggleForm" class="text-gray-600 text-xl hover:text-gray-800"><i class="fas ${darkMode ? 'fa-sun' : 'fa-moon'}"></i></button>
+                        </div>
+                        <form id="syllabusForm">
+                            <div class="mb-4">
+                                <label class="block text-gray-700 font-medium mb-1">📖 Topic / Subject</label>
+                                <input type="text" id="topic" placeholder="e.g., Machine Learning, Spanish, Web Dev" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-400 outline-none" required>
+                            </div>
+                            <div class="mb-4">
+                                <label class="block text-gray-700 font-medium mb-1">⏱️ Duration (weeks)</label>
+                                <select id="duration" class="w-full px-4 py-2 border border-gray-300 rounded-lg">
+                                    <option value="2">2 weeks</option><option value="4" selected>4 weeks</option><option value="6">6 weeks</option><option value="8">8 weeks</option><option value="12">12 weeks</option>
+                                </select>
+                            </div>
+                            <div class="mb-6">
+                                <label class="block text-gray-700 font-medium mb-1">⚡ Difficulty</label>
+                                <div class="flex gap-3">
+                                    <label class="flex items-center gap-1"><input type="radio" name="difficulty" value="Beginner" checked> Beginner</label>
+                                    <label class="flex items-center gap-1"><input type="radio" name="difficulty" value="Intermediate"> Intermediate</label>
+                                    <label class="flex items-center gap-1"><input type="radio" name="difficulty" value="Advanced"> Advanced</label>
+                                </div>
+                            </div>
+                            <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 rounded-lg transition shadow-md"><i class="fas fa-magic mr-2"></i> Generate Syllabus</button>
+                        </form>
+                        <div class="mt-4 text-center text-xs text-gray-400">✨ Smart topic generator — fully editable</div>
+                    </div>
+                </div>
+            `;
+            const form = document.getElementById("syllabusForm");
+            const darkBtn = document.getElementById("darkToggleForm");
+            if (darkBtn) darkBtn.onclick = (e) => { e.preventDefault(); toggleDarkMode(); renderApp(); };
+            form.addEventListener("submit", (e) => {
+                e.preventDefault();
+                const topic = document.getElementById("topic").value;
+                const duration = document.getElementById("duration").value;
+                const difficultyElem = document.querySelector('input[name="difficulty"]:checked');
+                const difficulty = difficultyElem ? difficultyElem.value : "Beginner";
+                if (!topic.trim()) return alert("Please enter a topic");
+                try {
+                    currentSyllabus = generateSyllabus(topic, duration, difficulty);
+                    persistState();
+                    renderApp();
+                } catch(err) { alert(err.message); }
+            });
+            return;
+        }
+        
+        // MAIN DASHBOARD VIEW
+        const stats = getProgressStats();
+        const estimate = getEstimateDate();
+        
+        let weeksHtml = "";
+        currentSyllabus.weeks.forEach((week, wIdx) => {
+            const weekStats = stats.weekStats[wIdx] || { total: 0, completed: 0, percent: 0 };
+            let topicsHtml = "";
+            week.topics.forEach((topic, tIdx) => {
+                topicsHtml += `
+                    <div class="flex items-center justify-between py-2 border-b border-gray-100 dark:border-gray-700 group">
+                        <div class="flex items-center gap-3 flex-1">
+                            <input type="checkbox" class="w-5 h-5 rounded border-gray-300 checkbox-custom focus:ring-emerald-400" data-week="${wIdx}" data-topic="${tIdx}" ${topic.completed ? "checked" : ""}>
+                            <span id="topic-label-${wIdx}-${tIdx}" class="text-gray-700 dark:text-gray-200 ${topic.completed ? 'line-through text-gray-400' : ''} break-all">${escapeHtml(topic.name)}</span>
+                        </div>
+                        <div class="flex gap-2 opacity-0 group-hover:opacity-100 transition">
+                            <button class="edit-topic-btn text-blue-500 text-sm" data-week="${wIdx}" data-topic="${tIdx}"><i class="fas fa-pen"></i></button>
+                            <button class="remove-topic-btn text-red-500 text-sm" data-week="${wIdx}" data-topic="${tIdx}"><i class="fas fa-trash-alt"></i></button>
+                        </div>
+                    </div>
+                `;
+            });
+            
+            weeksHtml += `
+                <div class="bg-white dark:bg-gray-800 rounded-xl shadow-md p-4 mb-5 card-hover border border-gray-100 dark:border-gray-700">
+                    <div class="flex justify-between items-center flex-wrap gap-2 mb-3">
+                        <h3 class="text-xl font-bold text-emerald-700 dark:text-emerald-400">📅 Week ${week.weekNumber}</h3>
+                        <div class="flex gap-2">
+                            <button class="add-topic-week text-xs bg-gray-100 dark:bg-gray-700 px-3 py-1 rounded-full hover:bg-gray-200" data-week="${wIdx}"><i class="fas fa-plus mr-1"></i>Add Topic</button>
+                            <button class="remove-week-btn text-xs bg-red-50 dark:bg-red-900/30 text-red-600 px-3 py-1 rounded-full hover:bg-red-100" data-week="${wIdx}"><i class="fas fa-minus-circle"></i> Remove Week</button>
+                        </div>
+                    </div>
+                    <div class="mb-2 flex justify-between text-sm text-gray-500"><span>${weekStats.completed}/${weekStats.total} topics</span><span>${Math.round(weekStats.percent)}%</span></div>
+                    <div class="w-full bg-gray-200 rounded-full h-2 mb-4"><div class="bg-emerald-500 h-2 rounded-full progress-transition" style="width: ${weekStats.percent}%"></div></div>
+                    <div class="space-y-1">${topicsHtml}</div>
+                </div>
+            `;
+        });
+        
+        const html = `
+            <div class="mb-4 flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+                <div>
+                    <h1 class="text-3xl font-extrabold bg-gradient-to-r from-emerald-700 to-teal-600 bg-clip-text text-transparent"><i class="fas fa-book-open mr-2"></i>${escapeHtml(currentSyllabus.topic)}</h1>
+                    <p class="text-gray-500 text-sm">${currentSyllabus.difficulty} · ${currentSyllabus.durationWeeks} weeks · ${stats.totalTopics} topics</p>
+                </div>
+                <div class="flex gap-2 flex-wrap">
+                    <button id="darkModeBtn" class="px-3 py-2 rounded-lg bg-gray-200 dark:bg-gray-700 hover:bg-gray-300"><i class="fas ${darkMode ? 'fa-sun' : 'fa-moon'}"></i></button>
+                    <button id="resetProgressBtn" class="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg shadow"><i class="fas fa-undo-alt mr-1"></i> Reset</button>
+                    <button id="newSyllabusBtn" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow"><i class="fas fa-plus-circle mr-1"></i> New Syllabus</button>
+                    <button id="addWeekBtn" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow"><i class="fas fa-calendar-plus mr-1"></i> Add Week</button>
+                </div>
+            </div>
+            <!-- Stats Cards -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+                <div class="bg-white dark:bg-gray-800 rounded-xl p-4 shadow flex items-center gap-3"><i class="fas fa-chart-line text-3xl text-emerald-500"></i><div><p class="text-gray-500 text-sm">Completion</p><p class="text-2xl font-bold">${Math.round(stats.global)}%</p></div></div>
+                <div class="bg-white dark:bg-gray-800 rounded-xl p-4 shadow flex items-center gap-3"><i class="fas fa-check-circle text-3xl text-blue-500"></i><div><p class="text-gray-500 text-sm">Topics done</p><p class="text-2xl font-bold">${stats.completedTopics}/${stats.totalTopics}</p></div></div>
+                <div class="bg-white dark:bg-gray-800 rounded-xl p-4 shadow flex items-center gap-3"><i class="fas fa-calendar-alt text-3xl text-purple-500"></i><div><p class="text-gray-500 text-sm">Est. finish</p><p class="text-md font-semibold">${estimate}</p></div></div>
+            </div>
+            <!-- Overall progress bar -->
+            <div class="mb-6 bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm"><div class="flex justify-between text-sm mb-1"><span>Overall progress</span><span>${Math.round(stats.global)}%</span></div><div class="w-full bg-gray-200 rounded-full h-3"><div class="bg-emerald-600 h-3 rounded-full progress-transition" style="width: ${stats.global}%"></div></div></div>
+            <div id="weeksContainer">${weeksHtml}</div>
+        `;
+        
+        root.innerHTML = html;
+        
+        // attach event listeners: checkboxes
+        document.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+            cb.addEventListener('change', (e) => {
+                const weekIdx = parseInt(cb.dataset.week);
+                const topicIdx = parseInt(cb.dataset.topic);
+                toggleTopicCompletion(weekIdx, topicIdx, cb.checked);
+            });
+        });
+        // edit topic buttons
+        document.querySelectorAll('.edit-topic-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const weekIdx = parseInt(btn.dataset.week);
+                const topicIdx = parseInt(btn.dataset.topic);
+                const currentName = currentSyllabus.weeks[weekIdx].topics[topicIdx].name;
+                const newName = prompt("Edit topic name:", currentName);
+                if (newName && newName.trim()) editTopic(weekIdx, topicIdx, newName);
+            });
+        });
+        // remove topic
+        document.querySelectorAll('.remove-topic-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const weekIdx = parseInt(btn.dataset.week);
+                const topicIdx = parseInt(btn.dataset.topic);
+                if (confirm("Remove this topic?")) removeTopic(weekIdx, topicIdx);
+            });
+        });
+        // add topic to week
+        document.querySelectorAll('.add-topic-week').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const weekIdx = parseInt(btn.dataset.week);
+                addTopicToWeek(weekIdx);
+            });
+        });
+        // remove week
+        document.querySelectorAll('.remove-week-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const weekIdx = parseInt(btn.dataset.week);
+                if (currentSyllabus.weeks.length === 1) { alert("At least one week required"); return; }
+                if (confirm("Delete entire week?")) removeWeek(weekIdx);
+            });
+        });
+        
+        document.getElementById("resetProgressBtn")?.addEventListener("click", () => { if(confirm("Reset all progress?")) resetProgress(); });
+        document.getElementById("newSyllabusBtn")?.addEventListener("click", () => { if(confirm("Generate new syllabus? current progress will be lost.")) { currentSyllabus = null; persistState(); renderApp(); } });
+        document.getElementById("addWeekBtn")?.addEventListener("click", () => addWeek());
+        document.getElementById("darkModeBtn")?.addEventListener("click", () => toggleDarkMode());
+    }
+    
+    function escapeHtml(str) { return str.replace(/[&<>]/g, function(m){if(m==='&') return '&amp;'; if(m==='<') return '&lt;'; if(m==='>') return '&gt;'; return m;}); }
+    
+    // Initial load
+    loadState();
+    renderApp();
+</script>
+</body>
+</html>
